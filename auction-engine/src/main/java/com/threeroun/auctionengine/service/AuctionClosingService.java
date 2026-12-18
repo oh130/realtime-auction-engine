@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.TreeSet;
 import java.util.UUID;
 
 @Service
@@ -23,13 +24,16 @@ public class AuctionClosingService {
     private final BidRepository bidRepository;
     private final UserRepository userRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final AuctionMetrics metrics;
 
     public AuctionClosingService(ProductRepository productRepository, BidRepository bidRepository,
-                                  UserRepository userRepository, ApplicationEventPublisher eventPublisher) {
+                                  UserRepository userRepository, ApplicationEventPublisher eventPublisher,
+                                  AuctionMetrics metrics) {
         this.productRepository = productRepository;
         this.bidRepository = bidRepository;
         this.userRepository = userRepository;
         this.eventPublisher = eventPublisher;
+        this.metrics = metrics;
     }
 
     // 상품 하나를 상품 ID로 받아 독립된 트랜잭션에서 처리한다 (스케줄러가 여러 상품을 순회할 때
@@ -62,12 +66,29 @@ public class AuctionClosingService {
         // 입찰자 User row도 findByIdForUpdate로 잠근다. 같은 유저가 동시에 두 경매에서 낙찰되는
         // 경우(서로 다른 상품이라 Product 락만으로는 못 막는다) 크레딧 차감이 두 트랜잭션에서
         // 동시에 같은 credit 값을 읽어 lost update가 나는 것을 막기 위함이다.
-        List<Bid> candidates = bidRepository.findByProductIdAndValidTrueOrderByAmountDesc(productId);
+        //
+        // 낙찰되면 같은 트랜잭션에서 판매자에게 낙찰가를 지급한다(수수료 없음). 차감과 지급이 한
+        // 트랜잭션이라 "돈만 사라지거나 돈만 생기는" 일이 없다. 판매자 row도 잠가야 한다.
+        //
+        // 여러 사용자 row를 잠글 때는 항상 id 순서로 전부 먼저 잠근다. 아무 순서로나 잠그면 서로의
+        // 낙찰자/판매자를 반대 순서로 잠그는 두 마감 처리, 또는 마감 처리와 입찰 취소(BidCancelService가
+        // 후보 입찰자들을 잠근다)가 서로를 기다리는 데드락이 날 수 있다.
+        UUID sellerId = product.getSeller().getId();
+        List<Bid> candidates = bidRepository.findByProductIdAndValidTrueAndCancelledAtIsNullOrderByAmountDesc(productId);
+        TreeSet<UUID> userIds = new TreeSet<>();
+        userIds.add(sellerId);
+        for (Bid candidate : candidates) {
+            userIds.add(candidate.getBidder().getId());
+        }
+        for (UUID userId : userIds) {
+            lockUser(userId);
+        }
         for (Bid bid : candidates) {
-            User bidder = userRepository.findByIdForUpdate(bid.getBidder().getId())
-                    .orElseThrow(() -> new IllegalStateException("입찰자를 찾을 수 없습니다: " + bid.getBidder().getId()));
+            User bidder = lockUser(bid.getBidder().getId());
+            User seller = lockUser(sellerId);
             if (bidder.getCredit() >= bid.getAmount()) {
                 bidder.deductCredit(bid.getAmount());
+                seller.addCredit(bid.getAmount());
                 winnerId = bidder.getId();
                 finalPrice = bid.getAmount();
                 product.setWinner(bidder);
@@ -77,16 +98,19 @@ public class AuctionClosingService {
 
         product.setStatus(winnerId != null ? ProductStatus.SOLD : ProductStatus.UNSOLD);
         eventPublisher.publishEvent(new AuctionClosedEvent(productId, winnerId, finalPrice));
+        metrics.auctionClosed(winnerId != null);
     }
 
-    // PENDING -> IN_PROGRESS 전이. 이 상태를 바꾸는 다른 경로(입찰 등)가 없어서 락 없이 처리해도
-    // 안전하다 (BidService는 PENDING 상품에는 애초에 입찰을 허용하지 않는다).
+    private User lockUser(UUID userId) {
+        return userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new IllegalStateException("사용자를 찾을 수 없습니다: " + userId));
+    }
+
+    // PENDING -> IN_PROGRESS 전이. 엔티티를 읽어서 바꾸는 대신 조건부 UPDATE 쿼리 하나로 처리한다
+    // (ProductRepository.activatePendingAuctions 주석 참고) - k8s 롤링 업데이트 중 Pod가
+    // 잠깐 겹쳐도 안전하다.
     @Transactional
     public void activatePendingAuctions() {
-        LocalDateTime now = LocalDateTime.now();
-        List<Product> toActivate = productRepository.findByStatusAndStartAtLessThanEqual(ProductStatus.PENDING, now);
-        for (Product product : toActivate) {
-            product.setStatus(ProductStatus.IN_PROGRESS);
-        }
+        productRepository.activatePendingAuctions(LocalDateTime.now());
     }
 }

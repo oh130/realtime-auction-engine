@@ -26,6 +26,12 @@ dependencies {
 	implementation 'com.fasterxml.jackson.datatype:jackson-datatype-jsr310'
 	implementation 'org.springframework.boot:spring-boot-starter-validation'
 	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	// 이벤트에 현재 트레이스 정보(traceparent)를 담기 위한 OpenTelemetry API.
+	// 실제 트레이스 수집은 Java 에이전트가 하고, 에이전트가 없으면 아무 동작도 하지 않는다(no-op).
+	// 버전은 Dockerfile의 에이전트(2.33.1)가 쓰는 SDK 버전(1.67.0)과 맞춘다.
+	implementation 'io.opentelemetry:opentelemetry-api:1.67.0'
+	runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 	implementation 'org.springframework.security:spring-security-crypto'
 	implementation 'io.jsonwebtoken:jjwt-api:0.12.6'
 	runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.12.6'
@@ -34,6 +40,15 @@ dependencies {
 	implementation 'org.flywaydb:flyway-core'
 	implementation 'org.flywaydb:flyway-database-postgresql'
 	runtimeOnly 'org.postgresql:postgresql'
+	// 여러 Pod(k8s 롤링 업데이트 중 중복 포함)에서 @Scheduled가 동시에 안 돌게 막는 분산 락
+	implementation 'net.javacrumbs.shedlock:shedlock-spring:7.11.0'
+	implementation 'net.javacrumbs.shedlock:shedlock-provider-jdbc-template:7.11.0'
+	// 상품 이미지를 S3 호환 스토리지(클러스터의 SeaweedFS)에 저장한다 (이슈 #101, app.image-storage.type=s3).
+	// 동기 클라이언트(Apache HTTP)만 쓰므로 비동기용 Netty 클라이언트는 뺀다.
+	implementation platform('software.amazon.awssdk:bom:2.57.8')
+	implementation('software.amazon.awssdk:s3') {
+		exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
+	}
 	testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-data-redis-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'

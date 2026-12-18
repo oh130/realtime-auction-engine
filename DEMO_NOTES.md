@@ -54,6 +54,11 @@ AI 코멘트 파이프라인이 "테스트 코드 오타" 수준이 아니라 **
 - AI 코멘트가 실제 코드 diff를 보지 않고 테스트 이름+실패 메시지만으로도 "동시성 제어(Race Condition) 미흡"을 정확히 진단하고, 원래 코드가 쓰던 바로 그 해법(`@Lock(LockModeType.PESSIMISTIC_WRITE)`, `SELECT ... FOR UPDATE`)까지 제안함.
 - 확인 끝나고 PR #3는 머지하지 않고 닫음 + 브랜치 삭제.
 
+## 10. 코드 최종본으로 갱신 (2026-12-18)
+
+- `auction-engine/`을 팀 저장소 `baseline` 최종 커밋(`50aee1c`) 기준으로 통째로 교체. 인프라 요구사항(PostgreSQL 16 + Redis 7)은 그대로라 워크플로·compose는 수정하지 않음.
+- 로컬에서 `./gradlew test` → 141개 전부 통과.
+
 ## 남은 것
 
 - Actions 로그에 `setup-java@v4` deprecated, Node.js 20 deprecated 경고가 뜨는데 동작엔 지장 없어서 지금은 안 고침 (나중에 `actions/setup-java@v5`로 올리면 사라짐).
@@ -61,5 +66,4 @@ AI 코멘트 파이프라인이 "테스트 코드 오타" 수준이 아니라 **
 
 ## 알아둘 점 / 한계
 
-- README.md는 예전(초반) 버전 그대로라 지금 팀 프로젝트 진행 상황과 안 맞음 — 이번 작업 범위 밖이라 손 안 댔음, 나중에 갱신 필요.
 - 로컬에서 이 저장소와 팀 저장소의 db/redis를 동시에 띄우려면 포트(5432/6379)가 겹쳐서 하나는 내려야 함.
